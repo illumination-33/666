@@ -31,7 +31,9 @@ class TranscriptionConfig:
     task: str = "transcribe"
     model_size: str = "medium"
     device: str = "auto"
-    compute_type: str = "auto"
+    compute_type: str = "int8"
+    beam_size: int = 3
+    vad_filter: bool = True
 
 
 @dataclass
@@ -127,6 +129,8 @@ def _transcription_config(raw: dict[str, Any]) -> TranscriptionConfig:
         model_size=str(raw.get("model_size", defaults.model_size)),
         device=str(raw.get("device", defaults.device)),
         compute_type=str(raw.get("compute_type", defaults.compute_type)),
+        beam_size=int(raw.get("beam_size", defaults.beam_size)),
+        vad_filter=bool(raw.get("vad_filter", defaults.vad_filter)),
     )
 
 

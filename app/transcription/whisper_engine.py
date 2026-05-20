@@ -37,6 +37,8 @@ class FasterWhisperEngine(TranscriptionEngine):
                 str(audio_path),
                 language=language,
                 task=self.config.task,
+                beam_size=self.config.beam_size,
+                vad_filter=self.config.vad_filter,
             )
             detected_language = getattr(info, "language", None) or language
             return [

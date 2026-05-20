@@ -20,7 +20,9 @@ transcription:
   task: transcribe
   model_size: medium
   device: auto
-  compute_type: auto
+  compute_type: int8
+  beam_size: 3
+  vad_filter: true
 
 output:
   output_dir: outputs
@@ -35,23 +37,7 @@ logging:
   level: INFO
 
 meeting_minutes:
-  enabled: true
-  publish_to_confluence: true
-  generator: ollama
-  llm_model: gpt-4.1-mini
-  llm_api_key_env: OPENAI_API_KEY
-  llm_timeout_sec: 120
-  llm_fallback_to_rule_based: true
-  ollama_base_url: http://127.0.0.1:11434
-  ollama_model: qwen2.5:0.5b
-  ollama_timeout_sec: 180
-  ollama_transcript_max_chars: 6000
-  project: CMS
-  meeting_title: null
-  meeting_date: null
-  participants_hint: []
-  confluence_space_key: null
-  confluence_parent_page_id: null
-  env_path: .env
-  cms_reference_enabled: true
-  cms_reference_dir: source
+  enabled: false
+
+confluence:
+  enabled: false

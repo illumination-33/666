@@ -30,21 +30,26 @@ def build_parser() -> argparse.ArgumentParser:
     transcribe.add_argument("--lang", default=None, help="Primary transcription language, e.g. ko")
     transcribe.add_argument("--engine", default=None, help="Transcription engine name")
     transcribe.add_argument("--model", default=None, help="Model size/name")
+    transcribe.add_argument("--compute-type", default=None, help="faster-whisper compute type (int8, float16, int8_float16)")
+    transcribe.add_argument("--beam-size", type=int, default=None, help="faster-whisper beam size")
+    vad_group = transcribe.add_mutually_exclusive_group()
+    vad_group.add_argument("--vad-filter", dest="vad_filter", action="store_true", default=None, help="Enable VAD filter")
+    vad_group.add_argument("--no-vad-filter", dest="vad_filter", action="store_false", default=None, help="Disable VAD filter")
     transcribe.add_argument("--output-format", action="append", default=None, help="txt, json, srt, md, or all")
     transcribe.add_argument("--output-dir", default=None, help="Output directory")
     transcribe.add_argument("--chunk-length", type=int, default=None, help="Chunk length in seconds")
     transcribe.add_argument("--overlap", type=int, default=None, help="Chunk overlap in seconds")
     transcribe.add_argument("--loudness-normalize", action="store_true", help="Enable FFmpeg loudness normalization")
     transcribe.add_argument("--silence-trim", action="store_true", help="Enable leading silence trim")
-    transcribe.add_argument("--minutes", action="store_true", help="Generate meeting minutes after transcription")
-    transcribe.add_argument("--publish-confluence", action="store_true", help="Publish generated meeting minutes to Confluence")
-    transcribe.add_argument("--minutes-engine", choices=["rule_based", "chatgpt", "ollama"], default=None, help="Meeting minutes generator engine")
-    transcribe.add_argument("--minutes-model", default=None, help="LLM model when --minutes-engine chatgpt")
-    transcribe.add_argument("--meeting-title", default=None, help="Meeting title hint for minutes generation")
-    transcribe.add_argument("--meeting-date", default=None, help="Meeting date hint, YYYY-MM-DD")
-    transcribe.add_argument("--participants-hint", action="append", default=None, help="Participant hint. Repeatable.")
-    transcribe.add_argument("--confluence-space-key", default=None, help="Confluence space key override")
-    transcribe.add_argument("--confluence-parent-page-id", default=None, help="Confluence parent page id override")
+    transcribe.add_argument("--minutes", action="store_true", help="(Disabled) kept for backward compatibility")
+    transcribe.add_argument("--publish-confluence", action="store_true", help="(Disabled) kept for backward compatibility")
+    transcribe.add_argument("--minutes-engine", choices=["rule_based", "chatgpt", "ollama"], default=None, help="(Disabled) kept for backward compatibility")
+    transcribe.add_argument("--minutes-model", default=None, help="(Disabled) kept for backward compatibility")
+    transcribe.add_argument("--meeting-title", default=None, help="(Disabled) kept for backward compatibility")
+    transcribe.add_argument("--meeting-date", default=None, help="(Disabled) kept for backward compatibility")
+    transcribe.add_argument("--participants-hint", action="append", default=None, help="(Disabled) kept for backward compatibility")
+    transcribe.add_argument("--confluence-space-key", default=None, help="(Disabled) kept for backward compatibility")
+    transcribe.add_argument("--confluence-parent-page-id", default=None, help="(Disabled) kept for backward compatibility")
     return parser
 
 
@@ -74,6 +79,12 @@ def _apply_overrides(config, args: argparse.Namespace) -> None:
         config.transcription.engine = args.engine
     if args.model:
         config.transcription.model_size = args.model
+    if args.compute_type:
+        config.transcription.compute_type = args.compute_type
+    if args.beam_size is not None:
+        config.transcription.beam_size = args.beam_size
+    if args.vad_filter is not None:
+        config.transcription.vad_filter = bool(args.vad_filter)
     if args.output_format:
         config.output.formats = normalize_formats(tuple(args.output_format))
     if args.output_dir:
@@ -86,27 +97,25 @@ def _apply_overrides(config, args: argparse.Namespace) -> None:
         config.audio.normalize_loudness = True
     if args.silence_trim:
         config.audio.silence_trim = True
-    if args.minutes:
-        config.meeting_minutes.enabled = True
-    if args.publish_confluence:
-        config.meeting_minutes.enabled = True
-        config.meeting_minutes.publish_to_confluence = True
-    if args.minutes_engine:
-        config.meeting_minutes.enabled = True
-        config.meeting_minutes.generator = args.minutes_engine
-    if args.minutes_model:
-        config.meeting_minutes.enabled = True
-        config.meeting_minutes.llm_model = args.minutes_model
-    if args.meeting_title:
-        config.meeting_minutes.meeting_title = args.meeting_title
-    if args.meeting_date:
-        config.meeting_minutes.meeting_date = args.meeting_date
-    if args.participants_hint:
-        config.meeting_minutes.participants_hint = tuple(args.participants_hint)
-    if args.confluence_space_key:
-        config.meeting_minutes.confluence_space_key = args.confluence_space_key
-    if args.confluence_parent_page_id:
-        config.meeting_minutes.confluence_parent_page_id = args.confluence_parent_page_id
+    disabled_flags_used = any(
+        (
+            args.minutes,
+            args.publish_confluence,
+            args.minutes_engine,
+            args.minutes_model,
+            args.meeting_title,
+            args.meeting_date,
+            args.participants_hint,
+            args.confluence_space_key,
+            args.confluence_parent_page_id,
+        )
+    )
+    if disabled_flags_used:
+        print("[WARNING] Meeting minutes and Confluence publishing are disabled. This command now runs transcription only.")
+
+    # Hard-disable meeting minutes/confluence in transcription runtime.
+    config.meeting_minutes.enabled = False
+    config.meeting_minutes.publish_to_confluence = False
 
 
 if __name__ == "__main__":

@@ -1,72 +1,40 @@
-# Transcription Tool Documentation Index
+# Transcription Tool
 
-## Default Runtime Policy (Fixed)
+이 저장소는 현재 **전사 전용**으로 운영합니다.
 
-- Running `transcribe` now triggers full pipeline by default:
-  1. transcription
-  2. meeting minutes generation
-  3. Confluence publish
-- No extra flags are required for minutes/publish.
-- Base command:
+## 운영 원칙
 
-```bat
-.\transcribe.cmd transcribe --input .\inputs\your_file.m4a --lang ko --model medium --output-format all
-```
+- 기본 모델: `medium` (고정 운영)
+- 전사 품질 유지: `small/base`로 자동 다운그레이드하지 않음
+- 회의록 자동 생성: 비활성화
+- Confluence 자동 게시: 비활성화
 
-문서를 기능별로 분리했습니다.
-
-## 1. 녹음파일 전사 프로그램
-
-전사 프로그램 사용법은 아래 문서를 확인하세요.
-
-```text
-README_Transcription_tool.md
-```
-
-주요 내용:
-
-```text
-녹음파일을 inputs 폴더에 넣는 방법
-transcribe.cmd 실행 방법
-base / medium 모델 선택 기준
-전사 결과 transcript.md / json / srt / txt 확인 방법
-전사 완료 여부 확인 방법
-```
-
-## 2. 회의록 자동 작성 및 Confluence 연계
-
-회의록 자동 작성 기능은 아래 문서를 확인하세요.
-
-```text
-README_Meetingminutes_tool.md
-```
-
-주요 내용:
-
-```text
-전사 결과 기반 회의록 생성
-meeting_minutes.json / html / payload 생성
-Confluence .env 설정
-Confluence 게시 명령
-Action Item / Decision / Quality Flag 처리 기준
-```
-
-## 3. 빠른 명령어
-
-전사만 실행:
+## 기본 실행
 
 ```bat
-.\transcribe.cmd transcribe --input .\inputs\파일명.m4a --lang ko --model base --output-format all
+.\transcribe.cmd transcribe --input ".\inputs\회의.m4a" --lang ko --model medium --output-format all
 ```
 
-전사 후 회의록 생성:
+## 속도 최적화 권장 실행
 
 ```bat
-.\transcribe.cmd transcribe --input .\inputs\파일명.m4a --lang ko --model base --output-format all --minutes
+.\transcribe.cmd transcribe --input ".\inputs\회의.m4a" --lang ko --model medium --compute-type int8 --beam-size 3 --vad-filter --output-format all
 ```
 
-전사 후 회의록 생성 및 Confluence 게시:
+## 생성 결과물
 
-```bat
-.\transcribe.cmd transcribe --input .\inputs\파일명.m4a --lang ko --model base --output-format all --minutes --publish-confluence
-```
+- 생성됨
+  - `transcript.md`
+  - `transcript.txt`
+  - `transcript.json`
+  - `transcript.srt` (`--output-format all`일 때)
+  - `processing_log.json`
+
+- 생성되지 않음
+  - `meeting_minutes.html`
+  - `meeting_minutes.json`
+  - `meeting_minutes_confluence_payload.json`
+  - `meeting_minutes_processing_log.json`
+
+자세한 전사 사용법은 `README_Transcription_tool.md`를 참고하세요.
+

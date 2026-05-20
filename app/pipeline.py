@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import traceback
 from datetime import datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Callable, Iterable
 
 from app.audio.converter import normalize_audio
@@ -15,7 +17,6 @@ from app.audio.splitter import AudioChunk, split_audio
 from app.config import AppConfig
 from app.errors import TranscriptionError
 from app.logs.logger import close_job_logger, setup_job_logger
-from app.meeting_minutes.pipeline import MeetingMinutesPipeline
 from app.output.formatting import display_path
 from app.output.writers import build_output_paths, write_outputs
 from app.schemas.transcript_schema import TranscriptArtifact, TranscriptSegment
@@ -39,6 +40,7 @@ class TranscriptionPipeline:
         return [self.process_one(path) for path in input_paths]
 
     def process_one(self, input_path: str | Path) -> dict[str, object]:
+        total_started_at = perf_counter()
         source = Path(input_path).expanduser()
         job_id = stable_job_id(source)
         job_dir = self.config.output.output_dir / job_id
@@ -50,6 +52,7 @@ class TranscriptionPipeline:
         segments: list[TranscriptSegment] = []
         duration_sec: float | None = None
         audio_metadata: dict[str, object] = {}
+        transcription_sec = 0.0
 
         try:
             validated_source = validate_input_file(source, self.config.audio.supported_extensions)
@@ -66,11 +69,13 @@ class TranscriptionPipeline:
             logger.info("audio_prepared duration_sec=%s chunks=%s", normalized_metadata.duration_sec, len(chunks))
             self._emit(f"audio prepared: {normalized_metadata.duration_sec:.1f}s, chunks={len(chunks)}")
 
+            transcription_started_at = perf_counter()
             for chunk in chunks:
                 self._emit(f"transcribing chunk {chunk.index}/{len(chunks)} ({chunk.start_sec:.1f}s-{chunk.end_sec:.1f}s)")
                 chunk_segments = self._transcribe_chunk_with_retry(chunk, logger)
                 segments.extend(offset_segments(chunk_segments, chunk.start_sec, self.config.transcription.language))
                 self._emit(f"chunk done: {chunk.index}/{len(chunks)}, segments={len(chunk_segments)}")
+            transcription_sec = perf_counter() - transcription_started_at
 
             segments = normalize_segments(segments)
             artifact = self._artifact(
@@ -84,11 +89,10 @@ class TranscriptionPipeline:
                 audio_metadata=audio_metadata,
             )
             payload = artifact.to_dict()
+            payload["timing"] = self._timing_payload(transcription_sec, perf_counter() - total_started_at)
+            payload["transcription_settings"] = self._transcription_settings_payload()
             write_outputs(payload, output_paths)
-            minutes_result = self._run_meeting_minutes_hook(payload, job_dir)
-            if minutes_result:
-                payload["meeting_minutes"] = minutes_result
-                write_outputs(payload, output_paths)
+            self._write_processing_log(job_dir, payload)
             logger.info("job_completed segments=%s", len(segments))
             self._emit(f"completed: {job_id}, segments={len(segments)}")
             close_job_logger(logger)
@@ -105,6 +109,8 @@ class TranscriptionPipeline:
                 output_paths=output_paths,
                 errors=[exc.to_dict()],
                 audio_metadata=audio_metadata,
+                transcription_sec=transcription_sec,
+                total_sec=perf_counter() - total_started_at,
             )
             close_job_logger(logger)
             return payload
@@ -120,6 +126,8 @@ class TranscriptionPipeline:
                 output_paths=output_paths,
                 errors=[wrapped.to_dict()],
                 audio_metadata=audio_metadata,
+                transcription_sec=transcription_sec,
+                total_sec=perf_counter() - total_started_at,
             )
             close_job_logger(logger)
             return payload
@@ -154,35 +162,6 @@ class TranscriptionPipeline:
         if self._progress is not None:
             self._progress(message)
 
-    def _run_meeting_minutes_hook(self, payload: dict[str, object], job_dir: Path) -> dict[str, object] | None:
-        config = self.config.meeting_minutes
-        if not config.enabled:
-            return None
-        self._emit("meeting minutes: generating")
-        result = MeetingMinutesPipeline(
-            generator=config.generator,
-            llm_model=config.llm_model,
-            llm_api_key_env=config.llm_api_key_env,
-            llm_timeout_sec=config.llm_timeout_sec,
-            llm_fallback_to_rule_based=config.llm_fallback_to_rule_based,
-            ollama_base_url=config.ollama_base_url,
-            ollama_model=config.ollama_model,
-            ollama_timeout_sec=config.ollama_timeout_sec,
-            ollama_transcript_max_chars=config.ollama_transcript_max_chars,
-            project=config.project,
-            meeting_title=config.meeting_title,
-            meeting_date=config.meeting_date,
-            participants_hint=list(config.participants_hint),
-            confluence_space_key=config.confluence_space_key,
-            confluence_parent_page_id=config.confluence_parent_page_id,
-            publish_to_confluence=config.publish_to_confluence,
-            env_path=config.env_path,
-            cms_reference_enabled=config.cms_reference_enabled,
-            cms_reference_dir=config.cms_reference_dir,
-        ).run_from_transcript_artifact(payload, job_dir)
-        self._emit(f"meeting minutes: {result.get('status')}")
-        return result
-
     def _write_failed_artifact(
         self,
         job_id: str,
@@ -192,6 +171,8 @@ class TranscriptionPipeline:
         output_paths: dict[str, str],
         errors: list[dict[str, object]],
         audio_metadata: dict[str, object],
+        transcription_sec: float,
+        total_sec: float,
     ) -> dict[str, object]:
         artifact = self._artifact(
             job_id=job_id,
@@ -204,11 +185,50 @@ class TranscriptionPipeline:
             audio_metadata=audio_metadata,
         )
         payload = artifact.to_dict()
+        payload["timing"] = self._timing_payload(transcription_sec, total_sec)
+        payload["transcription_settings"] = self._transcription_settings_payload()
         try:
             write_outputs(payload, output_paths)
+            self._write_processing_log(Path(output_paths["json"]).parent, payload)
         except TranscriptionError as write_error:
             payload["errors"].append(write_error.to_dict())
         return payload
+
+    def _write_processing_log(self, job_dir: Path, payload: dict[str, object]) -> None:
+        log_payload = {
+            "status": payload.get("status"),
+            "input_file": payload.get("source_file"),
+            "timing": payload.get("timing", {}),
+            "transcription_settings": payload.get("transcription_settings", {}),
+            "outputs": payload.get("outputs", {}),
+            "errors": payload.get("errors", []),
+        }
+        processing_log_path = job_dir / "processing_log.json"
+        payload.setdefault("outputs", {})
+        payload["outputs"]["processing_log"] = display_path(str(processing_log_path))
+        log_payload["outputs"] = payload.get("outputs", {})
+        processing_log_path.write_text(json.dumps(log_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+        json_output = payload.get("outputs", {}).get("json")
+        if isinstance(json_output, str):
+            json_output_path = Path(json_output)
+            json_output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    def _timing_payload(self, transcription_sec: float, total_sec: float) -> dict[str, float]:
+        return {
+            "transcription_sec": round(max(0.0, transcription_sec), 3),
+            "total_sec": round(max(0.0, total_sec), 3),
+        }
+
+    def _transcription_settings_payload(self) -> dict[str, object]:
+        return {
+            "engine": self.config.transcription.engine,
+            "model": self.config.transcription.model_size,
+            "compute_type": self.config.transcription.compute_type,
+            "beam_size": self.config.transcription.beam_size,
+            "vad_filter": self.config.transcription.vad_filter,
+            "language": self.config.transcription.language,
+        }
 
     def _artifact(
         self,
